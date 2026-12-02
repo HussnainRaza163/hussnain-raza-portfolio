@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Portfolio responsive QA</title>
+<style>
+  body { margin: 0; background: #111; color: #eee; font-family: ui-monospace, monospace; }
+  #stage { position: fixed; left: 0; top: 0; display: flex; flex-direction: column; }
+  iframe { border: 0; background: #080808; flex: none; }
+  pre { position: fixed; left: 0; top: 920px; width: 100%; height: calc(100vh - 920px); overflow: auto; margin: 0; font-size: 10px; }
+</style>
+</head>
+<body>
+<div id="stage"><iframe id="frame" title="qa target"></iframe></div>
+<pre id="out">running…</pre>
+<script>
+  window.__qa = null;
+  const WIDTHS = [320, 375, 390, 430, 768, 1024, 1280, 1440];
+  const frame = document.getElementById("frame");
+  const out = document.getElementById("out");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function loadFrame(width) {
+    return new Promise((resolve) => {
+      frame.style.width = width + "px";
+      frame.style.height = "900px";
+      frame.onload = () => resolve();
+      frame.src = "../index.html?qa=" + width + "&t=" + Date.now();
+    });
+  }
+
+  function rect(el) {
+    const r = el.getBoundingClientRect();
+    return { t: Math.round(r.top), b: Math.round(r.bottom), l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width), h: Math.round(r.height) };
+  }
+
+  function offenders(doc, win) {
+    const iw = win.innerWidth;
+    const made = [];
+    doc.querySelectorAll("body *").forEach((el) => {
+      const cs = win.getComputedStyle(el);
+      if (cs.position === "fixed" || cs.display === "none" || cs.visibility === "hidden") return;
+      if (el.closest(".tech-marquee")) return;
+      const r = el.getBoundingClientRect();
+      if (!r.width || (r.right <= iw + 1 && r.left >= -1)) return;
+      let p = el.parentElement;
+      let clipped = false;
+      while (p && p !== doc.body) {
+        const pcs = win.getComputedStyle(p);
+        if (/(hidden|clip|auto|scroll)/.test(pcs.overflowX)) { clipped = true; break; }
+        p = p.parentElement;
+      }
+      if (clipped) return;
+      made.push({
+        tag: el.tagName.toLowerCase(),
+        cls: (el.className && typeof el.className === "string" ? el.className : "").slice(0, 60),
+        left: Math.round(r.left),
+        right: Math.round(r.right),
+        width: Math.round(r.width),
+      });
+    });
+    return made.slice(0, 10);
+  }
+
+  function overlaps(list) {
+    const bad = [];
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i], b = list[j];
+        const x = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+        const y = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+        if (x > 2 && y > 2) bad.push([i, j, x, y]);
+      }
+    }
+    return bad;
+  }
+
+  async function run() {
+    const results = [];
+    for (const width of WIDTHS) {
+      await loadFrame(width);
+      await wait(1600);
+      const doc = frame.contentDocument;
+      const win = frame.contentWindow;
+      const cards = Array.from(doc.querySelectorAll(".project-card"));
+      const cardRects = cards.map((el) => Object.assign(rect(el), { cls: el.className }));
+      const rows = [];
+      cardRects.forEach((r) => {
+        const row = rows.find((x) => Math.abs(x.t - r.t) < 4);
+        if (row) row.count += 1; else rows.push({ t: r.t, count: 1 });
+      });
+
+      const cardInnerOverflow = [];
+      cards.forEach((card, i) => {
+        const c = card.getBoundingClientRect();
+        card.querySelectorAll(".project-body h3, .project-body p, .project-tags, .project-actions, .project-index").forEach((el) => {
+          const r = el.getBoundingClientRect();
+          if (r.right > c.right + 1 || r.bottom > c.bottom + 1) {
+            cardInnerOverflow.push({ card: i, cls: el.className, right: Math.round(r.right - c.right), bottom: Math.round(r.bottom - c.bottom) });
+          }
+        });
+      });
+
+      const header = doc.querySelector(".site-header");
+      const headerParts = [".brand", ".nav-cta", ".hamburger"].map((sel) => {
+        const el = doc.querySelector(sel);
+        return el && win.getComputedStyle(el).display !== "none" ? Object.assign({ sel }, rect(el)) : null;
+      }).filter(Boolean);
+
+      const sectionTitleOverflow = Array.from(doc.querySelectorAll(".section-title, .hero-title")).map((el) => ({
+        text: el.textContent.trim().slice(0, 30),
+        scrollW: el.scrollWidth,
+        clientW: el.clientWidth,
+        font: win.getComputedStyle(el).fontSize,
+      })).filter((x) => x.scrollW > x.clientW + 2);
+
+      const floats = Array.from(doc.querySelectorAll(".floating-card")).map((el) => rect(el));
+      const heroText = [".hero-title", ".hero-desc", ".hero-actions", ".hero-tech"].map((sel) => {
+        const el = doc.querySelector(sel);
+        return el ? rect(el) : null;
+      }).filter(Boolean);
+
+      const bodyOverflow = doc.body.scrollWidth > win.innerWidth + 1;
+      const result = {
+        width,
+        innerWidth: win.innerWidth,
+        docScrollWidth: doc.documentElement.scrollWidth,
+        bodyScrollWidth: doc.body.scrollWidth,
+        horizontalOverflow: bodyOverflow,
+        offenders: bodyOverflow ? offenders(doc, win) : [],
+        heroTitleFont: doc.querySelector(".hero-title") ? win.getComputedStyle(doc.querySelector(".hero-title")).fontSize : null,
+        largeProjectTitleFont: doc.querySelector(".project-large .project-body h3") ? win.getComputedStyle(doc.querySelector(".project-large .project-body h3")).fontSize : null,
+        projectRows: rows.map((r) => r.count),
+        projectCards: cardRects,
+        projectOverlaps: overlaps(cardRects),
+        cardInnerOverflow,
+        header: { width: innerWidth, parts: headerParts, overlaps: overlaps(headerParts) },
+        sectionTitleOverflow,
+        floatingCardTextOverlaps: overlaps(floats.concat(heroText)),
+        contactFormWidth: doc.querySelector(".contact-form-wrap") ? Math.round(doc.querySelector(".contact-form-wrap").getBoundingClientRect().width) : null,
+        docHeight: doc.documentElement.scrollHeight,
+      };
+
+      // scroll to projects so lazy images load
+      const projects = doc.querySelector("#projects");
+      if (projects) projects.scrollIntoView();
+      await wait(1400);
+      result.images = Array.from(doc.images).map((img) => ({
+        src: img.getAttribute("src"),
+        complete: img.complete,
+        nw: img.naturalWidth,
+      }));
+      result.brokenImages = result.images.filter((i) => !i.complete || i.nw === 0).map((i) => i.src);
+      results.push(result);
+    }
+    window.__qa = { results };
+    out.textContent = JSON.stringify(window.__qa, null, 2);
+    document.dispatchEvent(new Event("qa-done"));
+  }
+
+  run().catch((err) => {
+    window.__qa = { error: String(err && err.stack || err) };
+    out.textContent = JSON.stringify(window.__qa, null, 2);
+  });
+</script>
+</body>
+</html>

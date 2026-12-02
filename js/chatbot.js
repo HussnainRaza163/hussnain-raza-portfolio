@@ -1,526 +1,671 @@
-/* =============================================
-   HUSSNAIN RAZA PORTFOLIO — CHATBOT
-   ============================================= */
+/* ============================================================
+   HUSSNAIN RAZA — PORTFOLIO
+   HR Assistant · guided project intake
+   ============================================================ */
 
 (function () {
+  "use strict";
 
-    const FORMSPREE_URL = 'https://formspree.io/f/xbdeeroo';
+  const FORMSPREE_URL = "https://formspree.io/f/xbdeeroo";
 
-    // ===== STATE =====
-    let chatState = 'idle';   // current conversation step
-    let isTyping  = false;    // prevent overlapping bot messages
-    let chatOpened = false;   // track first open
+  let chatState = "idle";
+  let chatOpened = false;
+  let isTyping = false;
+  let messageQueue = [];
+  let generation = 0;
+  let lastFocused = null;
 
-    const client = {
-        name: '', email: '', phone: '',
-        projectType: '', technology: '', budget: '', description: ''
-    };
+  const client = {
+    name: "",
+    email: "",
+    phone: "",
+    projectType: "",
+    technology: "",
+    budget: "",
+    description: "",
+  };
 
-    // ===== DOM REFS =====
-    let el = {};
+  const el = {};
 
-    // ===== BOOT =====
-    document.addEventListener('DOMContentLoaded', () => {
-        el.wrapper      = document.getElementById('chatbotWrapper');
-        el.toggle       = document.getElementById('chatToggle');
-        el.toggleIcon   = document.getElementById('chatToggleIcon');
-        el.badge        = document.getElementById('chatBadge');
-        el.window       = document.getElementById('chatWindow');
-        el.closeBtn     = document.getElementById('chatClose');
-        el.leaveBtn     = document.getElementById('chatLeaveBtn');
-        el.newBtn       = document.getElementById('chatNewBtn');
-        el.overlay      = document.getElementById('chatOverlay');
-        el.messages     = document.getElementById('chatMessages');
-        el.quickReplies = document.getElementById('chatQuickReplies');
-        el.inputArea    = document.getElementById('chatInputArea');
-        el.input        = document.getElementById('chatInput');
-        el.sendBtn      = document.getElementById('chatSend');
+  document.addEventListener("DOMContentLoaded", boot);
 
-        el.toggle.addEventListener('click', toggleChat);
-        el.closeBtn.addEventListener('click', closeChat);
-        el.leaveBtn.addEventListener('click', leaveChat);
-        el.newBtn.addEventListener('click', newChat);
-        el.overlay.addEventListener('click', closeChat);
-        el.sendBtn.addEventListener('click', handleTextInput);
-        el.input.addEventListener('keydown', e => { if (e.key === 'Enter') handleTextInput(); });
+  function boot() {
+    el.toggle = document.getElementById("chatToggle");
+    el.badge = document.getElementById("chatBadge");
+    el.window = document.getElementById("chatWindow");
+    el.closeBtn = document.getElementById("chatClose");
+    el.leaveBtn = document.getElementById("chatLeaveBtn");
+    el.newBtn = document.getElementById("chatNewBtn");
+    el.overlay = document.getElementById("chatOverlay");
+    el.messages = document.getElementById("chatMessages");
+    el.quickReplies = document.getElementById("chatQuickReplies");
+    el.inputArea = document.getElementById("chatInputArea");
+    el.input = document.getElementById("chatInput");
+    el.sendBtn = document.getElementById("chatSend");
+
+    if (!el.toggle || !el.window) return;
+
+    el.toggle.addEventListener("click", toggleChat);
+    el.closeBtn.addEventListener("click", closeChat);
+    el.leaveBtn.addEventListener("click", closeChat);
+    el.newBtn.addEventListener("click", newChat);
+    el.overlay.addEventListener("click", closeChat);
+    el.sendBtn.addEventListener("click", handleTextInput);
+    el.input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        handleTextInput();
+      }
     });
 
-    // ===== OPEN / CLOSE =====
-    function toggleChat() {
-        el.window.classList.contains('open') ? closeChat() : openChat();
+    document.addEventListener("keydown", handleGlobalKeydown);
+  }
+
+  /* ----------------------------------------------------------
+     Open / close / reset
+  ---------------------------------------------------------- */
+  function toggleChat() {
+    el.window.classList.contains("open") ? closeChat() : openChat();
+  }
+
+  function openChat() {
+    lastFocused = document.activeElement;
+    el.window.classList.add("open");
+    el.toggle.classList.add("is-open");
+    el.toggle.setAttribute("aria-expanded", "true");
+    el.toggle.setAttribute("aria-label", "Close project assistant");
+    el.overlay.classList.add("active");
+    document.body.classList.add("chat-open");
+
+    hideBadge();
+    window.setTimeout(() => el.closeBtn.focus(), 180);
+
+    if (!chatOpened) {
+      chatOpened = true;
+      window.setTimeout(startGreeting, 420);
+    }
+  }
+
+  function closeChat() {
+    el.window.classList.remove("open");
+    el.toggle.classList.remove("is-open");
+    el.toggle.setAttribute("aria-expanded", "false");
+    el.toggle.setAttribute("aria-label", "Open project assistant");
+    el.overlay.classList.remove("active");
+    document.body.classList.remove("chat-open");
+
+    if (lastFocused && typeof lastFocused.focus === "function") {
+      lastFocused.focus();
+    } else {
+      el.toggle.focus();
+    }
+  }
+
+  function newChat() {
+    generation += 1;
+    messageQueue = [];
+    isTyping = false;
+    chatState = "idle";
+    Object.keys(client).forEach((key) => {
+      client[key] = "";
+    });
+
+    el.messages.innerHTML = "";
+    clearReplies();
+    hideInput();
+    chatOpened = true;
+    window.setTimeout(startGreeting, 320);
+  }
+
+  function hideBadge() {
+    if (el.badge) el.badge.style.display = "none";
+  }
+
+  function handleGlobalKeydown(event) {
+    if (!el.window.classList.contains("open")) return;
+
+    if (event.key === "Escape") {
+      closeChat();
+      return;
     }
 
-    function openChat() {
-        el.window.classList.add('open');
-        el.toggle.classList.add('open');
-        el.toggleIcon.className = 'fas fa-times';
-        el.overlay.classList.add('active');
-        document.body.style.overflow = 'hidden';
-        hideBadge();
-        if (!chatOpened) {
-            chatOpened = true;
-            setTimeout(startGreeting, 500);
-        }
-    }
+    if (event.key !== "Tab") return;
 
-    function closeChat() {
-        el.window.classList.remove('open');
-        el.toggle.classList.remove('open');
-        el.toggleIcon.className = 'fas fa-comments';
-        el.overlay.classList.remove('active');
-        document.body.style.overflow = '';
-    }
+    const focusable = Array.from(
+      el.window.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      )
+    ).filter((node) => node.offsetParent !== null);
 
-    function leaveChat() {
-        closeChat();
-    }
+    if (!focusable.length) return;
 
-    function newChat() {
-        // Reset all state
-        chatState = 'idle';
-        chatOpened = false;
-        isTyping = false;
-        Object.keys(client).forEach(k => client[k] = '');
-        // Clear UI
-        el.messages.innerHTML = '';
-        clearReplies();
-        hideInput();
-        // Start fresh after brief pause
-        chatOpened = true;
-        setTimeout(startGreeting, 400);
-    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
 
-    function hideBadge() {
-        if (el.badge) el.badge.style.display = 'none';
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
     }
+  }
 
-    // ===== CONVERSATION START =====
-    function startGreeting() {
-        chatState = 'greeting';
-        botSay("👋 Hi there! I'm the **HR Assistant** — here to tell you about **Hussnain Raza** and help you start your project.", () => {
-            botSay("What would you like to do? 😊", () => {
-                showReplies([
-                    { label: '🧑‍💻  About Hussnain',   value: 'about'         },
-                    { label: '🚀  Start a Project',    value: 'start_project' },
-                    { label: '📬  Hire Hussnain',      value: 'start_project' }
-                ]);
-            });
+  /* ----------------------------------------------------------
+     Conversation starts
+  ---------------------------------------------------------- */
+  function startGreeting() {
+    chatState = "greeting";
+
+    botSay(
+      "Hi there — I'm the **HR Assistant**. I can tell you about Hussnain Raza or help you start a project.",
+      () => {
+        botSay("What would you like to do?", () => {
+          showReplies([
+            { label: "About Hussnain", value: "about" },
+            { label: "Start a project", value: "start_project" },
+            { label: "Hire Hussnain", value: "start_project" },
+          ]);
         });
-    }
+      }
+    );
+  }
 
-    function showMainMenu() {
-        botSay("Anything else I can help you with? 😊", () => {
-            showReplies([
-                { label: '🧑‍💻  About Hussnain',  value: 'about'         },
-                { label: '🚀  Start a Project',   value: 'start_project' },
-                { label: '📬  Hire Hussnain',     value: 'start_project' }
-            ]);
-        });
-    }
+  function showMainMenu() {
+    botSay("Anything else I can help you with?", () => {
+      showReplies([
+        { label: "About Hussnain", value: "about" },
+        { label: "Start a project", value: "start_project" },
+        { label: "Hire Hussnain", value: "start_project" },
+      ]);
+    });
+  }
 
-    // ===== ABOUT PATHS =====
-    function showAbout() {
-        chatState = 'about';
-        botSay("Here's a quick intro about **Hussnain Raza** 🌟");
-        botSay(
-            "📍 **Location:** Pakistan\n" +
-            "💼 **Role:** Web Developer & Laravel Specialist\n" +
-            "⏱ **Experience:** 2+ Years\n" +
-            "📧 **Email:** hussnainrazajaat163@gmail.com",
+  function showAbout() {
+    chatState = "about";
+    botSay("Here's a quick introduction.");
+    botSay(
+      "**Location:** Pakistan\n" +
+        "**Role:** Full-Stack Web Developer & Laravel Specialist\n" +
+        "**Experience:** 1+ year\n" +
+        "**Email:** hussnainrazajaat163@gmail.com",
+      () => {
+        showReplies([
+          { label: "View skills", value: "about_skills" },
+          { label: "View projects", value: "about_projects" },
+          { label: "Start a project", value: "start_project" },
+          { label: "Main menu", value: "main_menu" },
+        ]);
+      }
+    );
+  }
+
+  function showSkills() {
+    chatState = "about_skills";
+    botSay("Here's Hussnain's technical toolkit.");
+    botSay(
+      "**Frontend** — HTML5 95%, CSS3 90%, JavaScript 80%\n" +
+        "**Frameworks** — Bootstrap 90%, Laravel 72%\n" +
+        "**Backend** — PHP 78%, MySQL\n" +
+        "**Motion** — GSAP 75%\n" +
+        "**Tools** — Git / GitHub 70%",
+      () => {
+        showReplies([
+          { label: "View projects", value: "about_projects" },
+          { label: "Start a project", value: "start_project" },
+          { label: "Main menu", value: "main_menu" },
+        ]);
+      }
+    );
+  }
+
+  function showProjects() {
+    chatState = "about_projects";
+    botSay("Here are some of Hussnain's selected projects.");
+    botSay(
+      "**Netflix Clone** — HTML · CSS · JavaScript\n\n" +
+        "**SkillVerse Institute Clone** — HTML · CSS · Bootstrap\n\n" +
+        "**Charity Website** — HTML · CSS · JavaScript\n\n" +
+        "**Building Management System** — Laravel · PHP · MySQL\n\n" +
+        "**Plaza Management System** — Laravel · PHP · Bootstrap",
+      () => {
+        showReplies([
+          { label: "View skills", value: "about_skills" },
+          { label: "Start a project", value: "start_project" },
+          { label: "Main menu", value: "main_menu" },
+        ]);
+      }
+    );
+  }
+
+  /* ----------------------------------------------------------
+     Project flow
+  ---------------------------------------------------------- */
+  function askProjectType() {
+    chatState = "project_type";
+    botSay("Great — let's build something useful.", () => {
+      botSay("**What type of project** do you need?", () => {
+        showReplies([
+          { label: "Website", value: "type_website" },
+          { label: "Web application", value: "type_webapp" },
+          { label: "E-commerce store", value: "type_ecommerce" },
+          { label: "Admin dashboard", value: "type_dashboard" },
+          { label: "Something else", value: "type_other" },
+        ]);
+      });
+    });
+  }
+
+  function askProjectTech() {
+    chatState = "project_tech";
+    botSay(`A **${client.projectType}** — exciting.`, () => {
+      botSay("**Which technology** do you prefer?", () => {
+        showReplies([
+          { label: "Laravel & PHP", value: "tech_laravel" },
+          { label: "HTML · CSS · JS", value: "tech_html" },
+          { label: "Bootstrap", value: "tech_bootstrap" },
+          { label: "A mix", value: "tech_mix" },
+          { label: "No preference", value: "tech_nopref" },
+        ]);
+      });
+    });
+  }
+
+  function askProjectBudget() {
+    chatState = "project_budget";
+    botSay("**What's your approximate budget?**", () => {
+      showReplies([
+        { label: "Under $500", value: "budget_low" },
+        { label: "$500 – $1,500", value: "budget_mid" },
+        { label: "$1,500 – $3,000", value: "budget_high" },
+        { label: "$3,000+", value: "budget_premium" },
+        { label: "Let's discuss", value: "budget_discuss" },
+      ]);
+    });
+  }
+
+  function askClientName() {
+    chatState = "client_name";
+    botSay("Perfect. I just need a few details to pass on to Hussnain.", () => {
+      botSay("What is your **full name**?", () => {
+        showInput("Your full name…");
+      });
+    });
+  }
+
+  function askClientEmail() {
+    chatState = "client_email";
+    botSay(`Nice to meet you, **${escapeHtml(client.name)}**.`, () => {
+      botSay("What is your **email address**?", () => {
+        showInput("your@email.com");
+      });
+    });
+  }
+
+  function askClientPhone() {
+    chatState = "client_phone";
+    botSay("What is your **phone number**?", () => {
+      botSay("Type **skip** if you'd rather not share it.", () => {
+        showInput("Phone number or 'skip'…");
+      });
+    });
+  }
+
+  function askClientDesc() {
+    chatState = "client_desc";
+    botSay("Almost done.", () => {
+      botSay(
+        "Please **describe your project** — what should it do, and are there any must-have features?",
         () => {
-            showReplies([
-                { label: '🛠  View Skills',     value: 'about_skills'   },
-                { label: '📂  View Projects',   value: 'about_projects' },
-                { label: '🚀  Start a Project', value: 'start_project'  },
-                { label: '🏠  Main Menu',       value: 'main_menu'      }
-            ]);
-        });
-    }
+          showInput("Describe your project idea…");
+        }
+      );
+    });
+  }
 
-    function showSkills() {
-        chatState = 'about_skills';
-        botSay("Here are Hussnain's technical skills 🛠");
+  function showSummary() {
+    chatState = "summary";
+
+    const projectSection = client.projectType
+      ? `\n\n**Project type:** ${client.projectType}` +
+        `\n**Technology:** ${client.technology}` +
+        `\n**Budget:** ${client.budget}`
+      : "";
+
+    botSay("Here's a summary before I send it to Hussnain.");
+    botSay(
+      `**Name:** ${client.name}\n` +
+        `**Email:** ${client.email}\n` +
+        `**Phone:** ${client.phone || "Not provided"}` +
+        projectSection +
+        `\n\n**Description:** ${client.description}`,
+      () => {
+        botSay("Shall I send this to **Hussnain**?", () => {
+          showReplies([
+            { label: "Yes, send it", value: "confirm_send" },
+            { label: "Start over", value: "start_project" },
+          ]);
+        });
+      }
+    );
+  }
+
+  async function sendToEmail() {
+    chatState = "sending";
+    clearReplies();
+    botSay("Sending your details to Hussnain…");
+
+    const data = {
+      email: client.email,
+      name: client.name,
+      phone: client.phone || "Not provided",
+      project_type: client.projectType || "Not specified",
+      tech: client.technology || "Not specified",
+      budget: client.budget || "Not specified",
+      message: client.description,
+      _subject: `New project inquiry — ${client.name}`,
+      _source: "Portfolio Chatbot",
+    };
+
+    try {
+      const response = await fetch(FORMSPREE_URL, {
+        method: "POST",
+        body: JSON.stringify(data),
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+      });
+
+      if (!response.ok) throw new Error("Formspree error");
+
+      chatState = "done";
+      botSay("**Message sent successfully.**", () => {
         botSay(
-            "🌐 **HTML5** ━━━━━━━━━ 95%\n" +
-            "🎨 **CSS3** ━━━━━━━━━━ 90%\n" +
-            "⚡ **JavaScript** ━━━━ 80%\n" +
-            "📦 **Bootstrap** ━━━━━ 90%\n" +
-            "🐘 **PHP** ━━━━━━━━━━━ 78%\n" +
-            "🔴 **Laravel** ━━━━━━━ 72%\n" +
-            "✨ **GSAP** ━━━━━━━━━━ 75%\n" +
-            "🔧 **Git / GitHub** ━━ 70%",
-        () => {
-            showReplies([
-                { label: '📂  View Projects',   value: 'about_projects' },
-                { label: '🚀  Start a Project', value: 'start_project'  },
-                { label: '🏠  Main Menu',       value: 'main_menu'      }
-            ]);
-        });
-    }
-
-    function showProjects() {
-        chatState = 'about_projects';
-        botSay("Here are some of Hussnain's notable projects 📂");
+          `Hussnain will review your project and contact you at **${escapeHtml(
+            client.email
+          )}** soon. Thanks for reaching out.`,
+          showMainMenu
+        );
+      });
+    } catch (error) {
+      chatState = "done";
+      botSay("Something went wrong with the delivery.", () => {
         botSay(
-            "🎬 **Netflix Clone**\n   HTML · CSS · JavaScript\n\n" +
-            "🎓 **SkillVerse Institute Clone**\n   HTML · CSS · Bootstrap\n\n" +
-            "❤️  **Charity Website**\n   HTML · CSS · JavaScript\n\n" +
-            "🏢 **Building Management System**\n   Laravel · PHP · MySQL\n\n" +
-            "🏪 **Plaza Management System**\n   Laravel · PHP · Bootstrap",
-        () => {
-            showReplies([
-                { label: '🛠  View Skills',     value: 'about_skills'  },
-                { label: '🚀  Start a Project', value: 'start_project' },
-                { label: '🏠  Main Menu',       value: 'main_menu'     }
-            ]);
-        });
+          "Please email Hussnain directly at **hussnainrazajaat163@gmail.com** and I'll make sure it gets seen.",
+          () => {
+            showReplies([{ label: "Main menu", value: "main_menu" }]);
+          }
+        );
+      });
     }
+  }
 
-    // ===== PROJECT FLOW =====
-    function askProjectType() {
-        chatState = 'project_type';
-        botSay("Awesome! Let's build something great together. 🚀", () => {
-            botSay("**What type of project** do you want to build?", () => {
-                showReplies([
-                    { label: '🌐  Website',          value: 'type_website'   },
-                    { label: '⚙️   Web Application',  value: 'type_webapp'    },
-                    { label: '🛒  E-commerce Store',  value: 'type_ecommerce' },
-                    { label: '📊  Admin Dashboard',   value: 'type_dashboard' },
-                    { label: '💡  Something Else',    value: 'type_other'     }
-                ]);
-            });
-        });
+  /* ----------------------------------------------------------
+     Quick reply handling
+  ---------------------------------------------------------- */
+  function handleReplyClick(value, label) {
+    addUserMsg(label);
+    clearReplies();
+    hideInput();
+
+    switch (value) {
+      case "main_menu":
+        showMainMenu();
+        break;
+      case "about":
+        showAbout();
+        break;
+      case "about_skills":
+        showSkills();
+        break;
+      case "about_projects":
+        showProjects();
+        break;
+      case "start_project":
+        client.projectType = "";
+        client.technology = "";
+        client.budget = "";
+        askProjectType();
+        break;
+
+      case "type_website":
+      case "type_webapp":
+      case "type_ecommerce":
+      case "type_dashboard":
+      case "type_other":
+        client.projectType = stripEmoji(label);
+        askProjectTech();
+        break;
+
+      case "tech_laravel":
+      case "tech_html":
+      case "tech_bootstrap":
+      case "tech_mix":
+      case "tech_nopref":
+        client.technology = stripEmoji(label);
+        askProjectBudget();
+        break;
+
+      case "budget_low":
+      case "budget_mid":
+      case "budget_high":
+      case "budget_premium":
+      case "budget_discuss":
+        client.budget = stripEmoji(label);
+        askClientName();
+        break;
+
+      case "confirm_send":
+        sendToEmail();
+        break;
+
+      default:
+        showMainMenu();
     }
+  }
 
-    function askProjectTech() {
-        chatState = 'project_tech';
-        botSay(`Great choice! A **${client.projectType}** — exciting! 💡`, () => {
-            botSay("**Which technology / language** do you prefer?", () => {
-                showReplies([
-                    { label: '🔴  Laravel & PHP',       value: 'tech_laravel'   },
-                    { label: '⚡  HTML · CSS · JS',      value: 'tech_html'      },
-                    { label: '📦  Bootstrap Framework',  value: 'tech_bootstrap' },
-                    { label: '🔀  Mix of Technologies',  value: 'tech_mix'       },
-                    { label: '🤷  No Preference',        value: 'tech_nopref'    }
-                ]);
-            });
-        });
-    }
+  function stripEmoji(text) {
+    return text.replace(/^[^\w$]+/, "").trim();
+  }
 
-    function askProjectBudget() {
-        chatState = 'project_budget';
-        botSay("**What's your approximate budget?**", () => {
-            showReplies([
-                { label: '💵  Under $500',         value: 'budget_low'     },
-                { label: '💰  $500 – $1,500',      value: 'budget_mid'     },
-                { label: '💎  $1,500 – $3,000',    value: 'budget_high'    },
-                { label: '🏆  $3,000+',            value: 'budget_premium' },
-                { label: '🤝  Let\'s Discuss',     value: 'budget_discuss' }
-            ]);
-        });
-    }
+  /* ----------------------------------------------------------
+     Free-text input
+  ---------------------------------------------------------- */
+  function handleTextInput() {
+    const text = el.input.value.trim();
+    if (!text) return;
 
-    // ===== CLIENT INFO =====
-    function askClientName() {
-        chatState = 'client_name';
-        botSay("Perfect! Now I need a few details to connect you with Hussnain. 📋", () => {
-            botSay("What is your **full name**?", () => {
-                showInput("Your full name...");
-            });
-        });
-    }
+    addUserMsg(text);
+    el.input.value = "";
+    hideInput();
 
-    function askClientEmail() {
-        chatState = 'client_email';
-        botSay(`Nice to meet you, **${client.name}**! 😊`, () => {
-            botSay("What is your **email address**? Hussnain will reply here.", () => {
-                showInput("your@email.com");
-            });
-        });
-    }
-
-    function askClientPhone() {
-        chatState = 'client_phone';
-        botSay("What is your **phone number**?", () => {
-            botSay("You can also type **skip** if you prefer not to share.", () => {
-                showInput("Phone number or 'skip'...");
-            });
-        });
-    }
-
-    function askClientDesc() {
-        chatState = 'client_desc';
-        botSay("Almost done! 🎉", () => {
-            botSay("Please **describe your project** — what should it do, any special features?", () => {
-                showInput("Describe your project idea...");
-            });
-        });
-    }
-
-    function showSummary() {
-        chatState = 'summary';
-        const projectSection =
-            client.projectType
-                ? `\n🔹 **Project Type:** ${client.projectType}` +
-                  `\n🔹 **Technology:** ${client.technology}` +
-                  `\n🔹 **Budget:** ${client.budget}`
-                : '';
-
-        botSay("Here's a summary before I send it to Hussnain 📋");
-        botSay(
-            `👤 **Name:** ${client.name}\n` +
-            `📧 **Email:** ${client.email}\n` +
-            `📞 **Phone:** ${client.phone || 'Not provided'}` +
-            projectSection + `\n` +
-            `📝 **Description:** ${client.description}`,
-        () => {
-            botSay("Shall I send this to **Hussnain**? He'll contact you soon! ✅", () => {
-                showReplies([
-                    { label: '✅  Yes, Send It!', value: 'confirm_send' },
-                    { label: '✏️   Start Over',   value: 'start_project' }
-                ]);
-            });
-        });
-    }
-
-    async function sendToEmail() {
-        chatState = 'sending';
-        clearReplies();
-        botSay("Sending your details to Hussnain... ⏳");
-
-        // Use JSON for better reliability with Formspree AJAX
-        const data = {
-            email: client.email,
-            name: client.name,
-            phone: client.phone || 'Not provided',
-            project_type: client.projectType || 'Not specified',
-            tech: client.technology || 'Not specified',
-            budget: client.budget || 'Not specified',
-            message: client.description,
-            _subject: `New Project Inquiry — ${client.name}`,
-            _source: 'Portfolio Chatbot'
-        };
-
-        try {
-            const res = await fetch(FORMSPREE_URL, {
-                method:  'POST',
-                body: JSON.stringify(data),
-                headers: { 
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/json' 
-                }
-            });
-
-            if (res.ok) {
-                chatState = 'done';
-                botSay("✅ **Message sent successfully!**", () => {
-                    botSay(
-                        `Hussnain will review your project and contact you at **${client.email}** very soon. Thank you for reaching out! 🙏`,
-                    () => {
-                        showMainMenu();
-                    });
-                });
-            } else {
-                throw new Error('formspree error');
-            }
-        } catch {
-            chatState = 'done';
-            botSay("❌ Something went wrong with the delivery.", () => {
-                botSay(
-                    "Please email Hussnain directly at:\n📧 **hussnainrazajaat163@gmail.com**",
-                () => {
-                    showReplies([{ label: '🏠  Main Menu', value: 'main_menu' }]);
-                });
-            });
+    switch (chatState) {
+      case "client_name":
+        if (text.length < 2) {
+          botSay("Please enter a valid name (at least 2 characters).", () =>
+            showInput("Your full name…")
+          );
+          return;
         }
-    }
+        client.name = text;
+        askClientEmail();
+        break;
 
-    // ===== QUICK REPLY HANDLER =====
-    function handleReplyClick(value, label) {
-        addUserMsg(label);
-        clearReplies();
-        hideInput();
-
-        switch (value) {
-            // Navigation
-            case 'main_menu':    showMainMenu();   break;
-            case 'about':        showAbout();      break;
-            case 'about_skills': showSkills();     break;
-            case 'about_projects': showProjects(); break;
-            case 'start_project':
-                // Reset project data on restart
-                client.projectType = '';
-                client.technology  = '';
-                client.budget      = '';
-                askProjectType();
-                break;
-
-            // Project type
-            case 'type_website':
-            case 'type_webapp':
-            case 'type_ecommerce':
-            case 'type_dashboard':
-            case 'type_other':
-                client.projectType = label.replace(/^.{2}\s+/, ''); // strip emoji
-                askProjectTech();
-                break;
-
-            // Technology
-            case 'tech_laravel':
-            case 'tech_html':
-            case 'tech_bootstrap':
-            case 'tech_mix':
-            case 'tech_nopref':
-                client.technology = label.replace(/^.{2}\s+/, '');
-                askProjectBudget();
-                break;
-
-            // Budget
-            case 'budget_low':
-            case 'budget_mid':
-            case 'budget_high':
-            case 'budget_premium':
-            case 'budget_discuss':
-                client.budget = label.replace(/^.{2}\s+/, '');
-                askClientName();
-                break;
-
-            // Confirmation
-            case 'confirm_send':
-                sendToEmail();
-                break;
+      case "client_email":
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) {
+          botSay("That doesn't look like a valid email address. Please try again.", () =>
+            showInput("your@email.com")
+          );
+          return;
         }
-    }
+        client.email = text;
+        askClientPhone();
+        break;
 
-    // ===== TEXT INPUT HANDLER =====
-    function handleTextInput() {
-        const text = el.input.value.trim();
-        if (!text) return;
+      case "client_phone":
+        client.phone = text.toLowerCase() === "skip" ? "" : text;
+        askClientDesc();
+        break;
 
-        addUserMsg(text);
-        el.input.value = '';
-        hideInput();
-
-        switch (chatState) {
-            case 'client_name':
-                if (text.length < 2) {
-                    botSay("Please enter a valid name (at least 2 characters).", () => showInput("Your full name..."));
-                    return;
-                }
-                client.name = text;
-                askClientEmail();
-                break;
-
-            case 'client_email':
-                if (!text.includes('@') || !text.includes('.')) {
-                    botSay("That doesn't look like a valid email address. Please try again.", () => showInput("your@email.com"));
-                    return;
-                }
-                client.email = text;
-                askClientPhone();
-                break;
-
-            case 'client_phone':
-                client.phone = text.toLowerCase() === 'skip' ? '' : text;
-                askClientDesc();
-                break;
-
-            case 'client_desc':
-                if (text.length < 5) {
-                    botSay("Please add a bit more detail about your project.", () => showInput("Describe your project idea..."));
-                    return;
-                }
-                client.description = text;
-                showSummary();
-                break;
+      case "client_desc":
+        if (text.length < 5) {
+          botSay("Please add a little more detail about your project.", () =>
+            showInput("Describe your project idea…")
+          );
+          return;
         }
+        client.description = text;
+        showSummary();
+        break;
+
+      default:
+        botSay("Choose one of the options above, or tell me what you'd like to do.");
+    }
+  }
+
+  /* ----------------------------------------------------------
+     Message queue
+  ---------------------------------------------------------- */
+  function botSay(text, callback) {
+    messageQueue.push({ text, callback, gen: generation });
+    processQueue();
+  }
+
+  function processQueue() {
+    if (isTyping || !messageQueue.length) return;
+
+    const item = messageQueue.shift();
+    if (item.gen !== generation) {
+      processQueue();
+      return;
     }
 
-    // ===== UI HELPERS =====
+    isTyping = true;
 
-    function botSay(text, callback) {
-        // Queue if another message is in progress
-        if (isTyping) {
-            setTimeout(() => botSay(text, callback), 150);
-            return;
-        }
-        isTyping = true;
+    const typingElement = document.createElement("div");
+    typingElement.className = "msg bot";
+    typingElement.innerHTML =
+      '<div class="msg-avatar">HR</div>' +
+      '<div class="typing-indicator">' +
+      '<span class="typing-dot"></span>' +
+      '<span class="typing-dot"></span>' +
+      '<span class="typing-dot"></span>' +
+      "</div>";
+    el.messages.appendChild(typingElement);
+    scrollToBottom();
 
-        // Typing indicator
-        const typingEl = document.createElement('div');
-        typingEl.className = 'msg bot';
-        typingEl.innerHTML =
-            `<div class="msg-avatar">HR</div>` +
-            `<div class="typing-indicator">` +
-            `<span class="typing-dot"></span>` +
-            `<span class="typing-dot"></span>` +
-            `<span class="typing-dot"></span>` +
-            `</div>`;
-        el.messages.appendChild(typingEl);
-        scrollBottom();
+    const delay = Math.min(420 + item.text.length * 8, 1500);
 
-        // Delay proportional to text length
-        const delay = Math.min(500 + text.length * 10, 1800);
+    window.setTimeout(() => {
+      typingElement.remove();
+      isTyping = false;
 
-        setTimeout(() => {
-            typingEl.remove();
-            isTyping = false;
-            addBotMsg(text);
-            if (callback) setTimeout(callback, 250);
-        }, delay);
-    }
+      if (item.gen !== generation) {
+        processQueue();
+        return;
+      }
 
-    function addBotMsg(text) {
-        const div = document.createElement('div');
-        div.className = 'msg bot';
-        const html = text
-            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-            .replace(/\n/g, '<br>');
-        div.innerHTML = `<div class="msg-avatar">HR</div><div class="msg-bubble">${html}</div>`;
-        el.messages.appendChild(div);
-        scrollBottom();
-    }
+      addBotMsg(item.text);
 
-    function addUserMsg(text) {
-        const div = document.createElement('div');
-        div.className = 'msg user';
-        div.innerHTML = `<div class="msg-bubble">${text}</div>`;
-        el.messages.appendChild(div);
-        scrollBottom();
-    }
+      if (typeof item.callback === "function") {
+        window.setTimeout(() => {
+          if (item.gen === generation) item.callback();
+        }, 240);
+      }
 
-    function showReplies(options) {
-        el.quickReplies.innerHTML = '';
-        el.quickReplies.style.display = 'flex';
-        options.forEach(({ label, value }) => {
-            const btn = document.createElement('button');
-            btn.className = 'qr-btn';
-            btn.textContent = label;
-            btn.addEventListener('click', () => handleReplyClick(value, label));
-            el.quickReplies.appendChild(btn);
-        });
-    }
+      processQueue();
+    }, delay);
+  }
 
-    function clearReplies() {
-        el.quickReplies.innerHTML = '';
-        el.quickReplies.style.display = 'none';
-    }
+  /* ----------------------------------------------------------
+     DOM helpers
+  ---------------------------------------------------------- */
+  function addBotMsg(text) {
+    const node = document.createElement("div");
+    node.className = "msg bot";
 
-    function showInput(placeholder) {
-        el.inputArea.style.display = 'flex';
-        el.input.placeholder = placeholder || 'Type here...';
-        setTimeout(() => el.input.focus(), 100);
-    }
+    const avatar = document.createElement("div");
+    avatar.className = "msg-avatar";
+    avatar.textContent = "HR";
 
-    function hideInput() {
-        el.inputArea.style.display = 'none';
-        el.input.value = '';
-    }
+    const bubble = document.createElement("div");
+    bubble.className = "msg-bubble";
+    bubble.innerHTML = formatText(text);
 
-    function scrollBottom() {
-        setTimeout(() => {
-            el.messages.scrollTop = el.messages.scrollHeight;
-        }, 60);
-    }
+    node.appendChild(avatar);
+    node.appendChild(bubble);
+    el.messages.appendChild(node);
+    scrollToBottom();
+  }
 
+  function addUserMsg(text) {
+    const node = document.createElement("div");
+    node.className = "msg user";
+
+    const bubble = document.createElement("div");
+    bubble.className = "msg-bubble";
+    bubble.textContent = text;
+
+    node.appendChild(bubble);
+    el.messages.appendChild(node);
+    scrollToBottom();
+  }
+
+  function formatText(text) {
+    return escapeHtml(text)
+      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+      .replace(/\n/g, "<br>");
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (character) => {
+      const entities = {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      };
+      return entities[character];
+    });
+  }
+
+  function showReplies(options) {
+    el.quickReplies.innerHTML = "";
+    el.quickReplies.style.display = "flex";
+
+    options.forEach(({ label, value }) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "qr-btn";
+      button.textContent = label;
+      button.addEventListener("click", () => handleReplyClick(value, label));
+      el.quickReplies.appendChild(button);
+    });
+
+    scrollToBottom();
+  }
+
+  function clearReplies() {
+    el.quickReplies.innerHTML = "";
+    el.quickReplies.style.display = "none";
+  }
+
+  function showInput(placeholder) {
+    el.inputArea.style.display = "flex";
+    el.input.placeholder = placeholder || "Type here…";
+    window.setTimeout(() => el.input.focus(), 100);
+  }
+
+  function hideInput() {
+    el.inputArea.style.display = "none";
+    el.input.value = "";
+  }
+
+  function scrollToBottom() {
+    window.setTimeout(() => {
+      el.messages.scrollTop = el.messages.scrollHeight;
+    }, 60);
+  }
 })();
